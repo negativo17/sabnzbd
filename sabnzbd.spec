@@ -1,11 +1,20 @@
 %global user %{name}
 %global group %{name}
 
+# Python modules not available in EL
+%if 0%{?rhel}
+%global bundled babelfish guessit hachoir rarfile rebulk
+%endif
+
 Name:           sabnzbd
-Version:        5.1.3
-Release:        3%{?dist}
+Version:        5.2.0
+Release:        1%{?dist}
 Summary:        The automated Usenet download tool
-License:        GPLv2+
+%if 0%{?rhel}
+License:        GPL-2.0-or-later AND GPL-2.0-only AND LGPL-3.0-or-later AND BSD-3-Clause AND ISC AND MIT
+%else
+License:        GPL-2.0-or-later
+%endif
 URL:            https://sabnzbd.org/
 BuildArch:      noarch
 
@@ -13,47 +22,56 @@ Source0:        https://github.com/%{name}/%{name}/archive/%{version}.tar.gz#/%{
 Source1:        config.ini
 Source10:       %{name}.service
 Source11:       %{name}.xml
+Source12:       %{name}.sysusers.conf
+# Used only in EL, same versions as in requirements.txt:
+Source20:       https://files.pythonhosted.org/packages/py3/b/babelfish/babelfish-0.6.1-py3-none-any.whl
+Source21:       https://files.pythonhosted.org/packages/py3/g/guessit/guessit-4.5.5-py3-none-any.whl
+Source22:       https://files.pythonhosted.org/packages/py3/h/hachoir/hachoir-3.4.0-py3-none-any.whl
+Source23:       https://files.pythonhosted.org/packages/py3/r/rarfile/rarfile-4.5-py3-none-any.whl
+Source24:       https://files.pythonhosted.org/packages/py3/r/rebulk/rebulk-6.0.3-py3-none-any.whl
 
 BuildRequires:  firewalld-filesystem
 BuildRequires:  python3-devel
-BuildRequires:  python3-packaging
-BuildRequires:  systemd
-BuildRequires:  tar
+BuildRequires:  systemd-rpm-macros
 
+Requires:       7zip
 Requires:       firewalld-filesystem
 Requires(post): firewalld-filesystem
-Requires:       par2cmdline
 Requires:       rar
 
-Requires:       python3dist(babelfish)
-Requires:       python3dist(cffi)
+Requires:       python3dist(apprise)
+Requires:       python3dist(certifi)
 Requires:       python3dist(charset-normalizer)
-Requires:       python3dist(cheroot)
-Requires:       python3dist(cherrypy)
 Requires:       python3dist(configobj)
 Requires:       python3dist(cryptography)
 Requires:       python3dist(ct3)
 Requires:       python3dist(feedparser)
+Requires:       python3dist(httptools)
+Requires:       python3dist(itsdangerous)
+Requires:       python3dist(more-itertools)
+Requires:       python3dist(puremagic)
+Requires:       python3dist(pysocks)
+Requires:       python3dist(python-dateutil)
+Requires:       python3dist(python-multipart)
+Requires:       python3dist(requests)
+# Trailing zeros are dropped in the provides
+Requires:       python3dist(sabctools) = 10.5
+Requires:       python3dist(starlette)
+Requires:       python3dist(uvicorn)
+%if 0%{?rhel}
+Requires(pre):  shadow-utils
+Provides:       bundled(python3dist(babelfish)) = 0.6.1
+Provides:       bundled(python3dist(guessit)) = 4.5.5
+Provides:       bundled(python3dist(hachoir)) = 3.4
+Provides:       bundled(python3dist(rarfile)) = 4.5
+Provides:       bundled(python3dist(rebulk)) = 6.0.3
+%else
+Requires:       python3dist(babelfish)
 Requires:       python3dist(guessit)
 Requires:       python3dist(hachoir)
-Requires:       python3dist(idna)
-Requires:       python3dist(jaraco-classes)
-Requires:       python3dist(jaraco-collections)
-Requires:       python3dist(jaraco-context)
-Requires:       python3dist(jaraco-functools)
-Requires:       python3dist(jaraco-text)
-Requires:       python3dist(more-itertools)
-Requires:       python3dist(portend)
-Requires:       python3dist(puremagic)
-Requires:       python3dist(pycparser)
-Requires:       python3dist(pysocks)
-Requires:       python3dist(pytz)
 Requires:       python3dist(rarfile)
-Requires:       python3dist(sabctools) = 9.6.3
-Requires:       python3dist(sgmllib3k)
-Requires:       python3dist(six)
-Requires:       python3dist(tempora)
-Requires:       python3dist(zc-lockfile)
+Requires:       python3dist(rebulk)
+%endif
 
 %description
 It's totally free, easy to use, and works practically everywhere. SABnzbd makes
@@ -64,43 +82,62 @@ zero human interaction. SABnzbd offers an easy setup wizard and has
 self-analysis tools to verify your setup.
 
 %prep
-%autosetup -n %{name}-%{version}
-sed -i -E '/^sabctools/!s/==[^;#[:space:]]+//' requirements.txt
+%autosetup
+
+# The distribution's feedparser uses sgmllib3k, notify2 needs a desktop session
+sed -i -E \
+    -e '/^(feedparser-sgmllib|notify2)==/d' \
+    -e '/^sabctools/!s/==[^;#[:space:]]+//' \
+    requirements.txt
+
+%if 0%{?rhel}
+for module in %{bundled}; do
+    sed -i "/^$module/d" requirements.txt
+    %{python3} -m zipfile -e %{_sourcedir}/$module-*.whl .
+done
+%endif
+
+# Only SABnzbd.py is meant to be executed
+find sabnzbd -name '*.py' -exec sed -i '1{/^#!/d}' {} +
+find interfaces -type f -exec chmod 644 {} +
 
 %generate_buildrequires
 %pyproject_buildrequires -N requirements.txt
 
 %build
-tools/make_mo.py
+%{python3} tools/make_mo.py
 
 %install
 mkdir -p %{buildroot}%{_datadir}/%{name}
 mkdir -p %{buildroot}%{_sharedstatedir}/%{name}
 mkdir -p %{buildroot}%{_localstatedir}/log/%{name}
 
-cp -fr SABnzbd.py sabnzbd po interfaces icons email locale %{buildroot}%{_datadir}/%{name}
+cp -fr SABnzbd.py sabnzbd interfaces icons email locale %{buildroot}%{_datadir}/%{name}
+%if 0%{?rhel}
+for module in %{bundled}; do
+    cp -fr $module* %{buildroot}%{_datadir}/%{name}
+done
+%endif
+
+%py_byte_compile %{python3} %{buildroot}%{_datadir}/%{name}
 
 install -m 0644 -p -D %{SOURCE1} %{buildroot}%{_sysconfdir}/%{name}/config.ini
 install -m 0644 -p -D %{SOURCE10} %{buildroot}%{_unitdir}/%{name}.service
 install -m 0644 -p -D %{SOURCE11} %{buildroot}%{_prefix}/lib/firewalld/services/%{name}.xml
-install -m 0644 -p -D linux/sabnzbd.bash-completion %{buildroot}%{_sysconfdir}/bash_completion.d/sabnzbd
-
-# Always invoke Python 3
-find %{buildroot} -name "*.py" -exec sed -i \
-    -e 's|/usr/bin/env python.*|/usr/bin/python3|g' {} \;
-
-# rpmlint fixes
-find %{buildroot} \( -name "*.js" -o -name "*.css" -o -name "*.txt  " \) -exec chmod 644 {} \;
-chmod 755 $(grep -RH '/usr/bin/' %{buildroot}%{_datadir}/%{name} | cut -d: -f1)
-
-# Create a sysusers.d config file
-cat >%{name}.sysusers.conf <<EOF
-u %{name} - 'SABnzbd' %{_sharedstatedir}/%{name} -
-EOF
-
-install -m0644 -D %{name}.sysusers.conf %{buildroot}%{_sysusersdir}/%{name}.conf
+install -m 0644 -p -D %{SOURCE12} %{buildroot}%{_sysusersdir}/%{name}.conf
+install -m 0644 -p -D linux/sabnzbd.bash-completion \
+    %{buildroot}%{_datadir}/bash-completion/completions/SABnzbd.py
 
 %find_lang SABnzbd
+
+%check
+# Loads all the required modules
+%{python3} SABnzbd.py --version
+
+%if 0%{?rhel}
+%pre
+%sysusers_create_compat %{SOURCE12}
+%endif
 
 %post
 %systemd_post %{name}.service
@@ -113,19 +150,27 @@ install -m0644 -D %{name}.sysusers.conf %{buildroot}%{_sysusersdir}/%{name}.conf
 %systemd_postun_with_restart %{name}.service
 
 %files -f SABnzbd.lang
-%license LICENSE.txt
-%doc README.md README.mkd ISSUES.txt
+%license LICENSE.txt COPYRIGHT.txt GPL2.txt GPL3.txt licenses
+%doc README.md README.mkd
 %attr(750,%{user},%{group}) %{_sharedstatedir}/%{name}
 %dir %attr(750,%{user},%{group}) %{_sysconfdir}/%{name}
-%config(noreplace) %attr(644,%{user},%{group}) %{_sysconfdir}/%{name}/config.ini
+%config(noreplace) %attr(640,%{user},%{group}) %{_sysconfdir}/%{name}/config.ini
 %{_datadir}/%{name}
+%{_datadir}/bash-completion/completions/SABnzbd.py
 %{_prefix}/lib/firewalld/services/%{name}.xml
-%{_sysconfdir}/bash_completion.d/sabnzbd
 %{_sysusersdir}/%{name}.conf
 %{_unitdir}/%{name}.service
 %attr(750,%{user},%{group}) %{_localstatedir}/log/%{name}
 
 %changelog
+* Sat Dec 26 2026 Simone Caronni <negativo17@gmail.com> - 5.2.0-1
+- Update to 5.2.0.
+- Build for EL 10, bundling the missing Python modules.
+- Drop par2cmdline requirement, now part of sabctools, and require 7zip.
+- Restart the service on failure and do not try to launch a browser.
+- Use port 8085 in the default configuration, as in the firewalld service.
+- Do not make the configuration file world readable.
+
 * Fri Sep 11 2026 Simone Caronni <negativo17@gmail.com> - 5.1.3-3
 - Fix python runtime dependencies.
 
