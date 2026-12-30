@@ -7,7 +7,7 @@
 %endif
 
 Name:           sabnzbd
-Version:        5.2.0
+Version:        5.2.1
 Release:        1%{?dist}
 Summary:        The automated Usenet download tool
 %if 0%{?rhel}
@@ -163,6 +163,9 @@ install -m 0644 -p -D linux/sabnzbd.bash-completion \
 %attr(750,%{user},%{group}) %{_localstatedir}/log/%{name}
 
 %changelog
+* Wed Dec 30 2026 Simone Caronni <negativo17@gmail.com> - 5.2.1-1
+- Update to 5.2.1.
+
 * Sat Dec 26 2026 Simone Caronni <negativo17@gmail.com> - 5.2.0-1
 - Update to 5.2.0.
 - Build for EL 10, bundling the missing Python modules.
